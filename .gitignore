@@ -3,3 +3,8 @@
 SMAL/*
 SMPL_python_v.1.0.0
 papers/*
+*.blend
+*.blend1
+FishModels/Sketchfab
+*/__pycache__/*
+./results/*
