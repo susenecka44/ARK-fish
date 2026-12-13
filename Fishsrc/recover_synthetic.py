@@ -8,6 +8,19 @@ transform and (optionally) a smooth tail bend, register the template to the
 
 The synthetic "scan" has the template topology, but the registration never uses
 vertex order; correspondences are only used to compute the errors.
+
+Reported errors (per fish and averaged)
+---------------------------------------
+scale_err_rel          |s_fit / s_true - 1|
+rot_err_deg            angle of R_fit^T R_true
+alpha_rmse             sqrt(mean (alpha_fit - alpha_true)^2)  (not ~0: global scale
+                       and uniform length+height+width scaling are nearly the same
+                       change, so alpha and s trade off; harmless for the PCA)
+v2v_coarse_rel         mean |coarse_i - V_i| / L, uses the known correspondences
+chamfer_coarse_rel     surface Chamfer of the coarse fit (relative to L)
+v2v_registered_rel     as v2v_coarse_rel for the non-rigid result; larger than the
+                       Chamfer because the registration may slide along the surface
+chamfer_registered_rel surface Chamfer of the non-rigid result
 """
 import argparse
 import os
@@ -22,6 +35,21 @@ from fishmodel.register import FishRegistration
 
 
 def make_fish(md, rng, bend):
+    """A random synthetic fish with known parameters.
+
+    shape : v = v_template + partdirs @ alpha,  alpha_k ~ N(0, 0.12) clipped to +-0.3
+    bend  : (optional, a pose-like deformation the model cannot represent)
+            behind x0 = x_min + 0.45 L every point is rotated about the vertical (z)
+            axis through (x0, 0), by an angle that grows quadratically towards the tail:
+                u     = clip(x - x0, 0) / (x_max - x0)            in [0, 1]
+                theta = +-U(0.3, 0.6) * u^2
+                y'    = y cos(theta) + (x - x0)_+ sin(theta)
+                x'    = x0 + (x - x0) cos(theta) - y sin(theta)     (only where u > 0)
+    world : V = s v R^T + t,  s log-uniform in [0.2, 3], R uniform random rotation,
+            t ~ N(0, 0.5^2)
+
+    Returns (V, alpha, R, t, s).
+    """
     P = md["partdirs"]
     alpha = np.clip(rng.normal(0, 0.12, P.shape[2]), -0.3, 0.3)
     v = md["v_template"] + P @ alpha
@@ -40,6 +68,7 @@ def make_fish(md, rng, bend):
 
 
 def main():
+    """Generate --n synthetic fish, register each one and print the errors."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
@@ -53,7 +82,7 @@ def main():
     rows = []
     for i in range(args.n):
         V, alpha, R, t, s = make_fish(md, rng, args.bend)
-        L = s * md["template_length"]
+        L = s * md["template_length"]  # length of the synthetic fish
         t0 = time.time()
         reg = FishRegistration(md, V, md["f"], verbose=True, seed=i)
         fit = reg.run(nonrigid=not args.rigid_only, tag=f"syn{i} ")

@@ -1,0 +1,622 @@
+<title>Fish Shape Space</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one-screen instrument. The 3D stage fills the left; a scrolling control column
+   (shape sliders, beta plane, colouring) sits on the right; they stack on phones. */
+:root {
+  --bg: #f2f5f5;
+  --panel: #ffffff;
+  --stage: #e6eced;
+  --ink: #142022;
+  --ink-2: #56686b;
+  --line: #d6dfe0;
+  --accent: #1c5e85;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(28, 94, 133, 0.10);
+  --train: #257de0;
+  --current: #f47230;
+  --font-display: "Space Grotesk", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1314; --panel: #141c1e; --stage: #0a1011; --ink: #e4eced; --ink-2: #92a3a6;
+    --line: #26322f; --accent: #6bb4e0; --accent-ink: #061219; --accent-soft: rgba(107, 180, 224, 0.14);
+    --train: #338ced; --current: #e76624; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1314; --panel: #141c1e; --stage: #0a1011; --ink: #e4eced; --ink-2: #92a3a6;
+  --line: #26322f; --accent: #6bb4e0; --accent-ink: #061219; --accent-soft: rgba(107, 180, 224, 0.14);
+  --train: #338ced; --current: #e76624; color-scheme: dark;
+}
+[hidden] { display: none !important; }
+html { height: 100%; box-sizing: border-box; }
+*, *::before, *::after { box-sizing: inherit; }
+body {
+  height: 100%; margin: 0; display: flex; flex-direction: column; gap: 12px;
+  background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font-body);
+  padding-block: 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+h1, h2 { margin: 0; text-wrap: balance; }
+h1 { font: 600 22px/1.15 var(--font-display); letter-spacing: -0.01em; }
+h2 { font: 600 11px/1.2 var(--font-body); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
+h2 .sym { text-transform: none; font-size: 13px; letter-spacing: 0; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+.sub { margin: 2px 0 0; color: var(--ink-2); font-size: 13px; }
+.formula { color: var(--ink-2); font-size: 12.5px; }
+
+.app { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; }
+
+/* ---- 3D stage ---- */
+.stage { position: relative; min-height: 340px; border-radius: var(--radius); overflow: hidden; background: var(--stage); border: 1px solid var(--line); }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#gl:active { cursor: grabbing; }
+.hud { position: absolute; pointer-events: none; font-size: 12.5px; }
+.hud-tl { top: 12px; left: 14px; display: grid; gap: 2px; }
+#hud-name { font: 600 15px/1.2 var(--font-display); }
+#hud-beta { color: var(--ink-2); font-size: 12px; }
+.hud-bl { bottom: 10px; left: 14px; right: 14px; color: var(--ink-2); font-size: 12px; }
+.hint-touch { display: none; }
+@media (pointer: coarse) { .hint-mouse { display: none; } .hint-touch { display: inline; } }
+.views { position: absolute; top: 10px; right: 10px; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+.views button { border: 0; background: transparent; padding: 4px 9px; border-radius: 6px; cursor: pointer; font-size: 12.5px; color: var(--ink-2); }
+.views button:hover { color: var(--ink); background: var(--accent-soft); }
+.views button[aria-pressed="true"] { color: var(--ink); background: var(--accent-soft); font-weight: 500; }
+.status { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--ink-2); background: var(--stage); }
+.status.err { color: var(--ink); }
+
+/* ---- control column ---- */
+.panel { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.group { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 12px; }
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+
+.pcs { display: grid; gap: 10px; }
+.pc { display: grid; gap: 3px; }
+.pc-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
+.pc-head label { font-weight: 600; font-size: 13px; }
+.pc-var { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 11.5px; }
+.pc-var .bar { height: 4px; border-radius: 2px; background: var(--line); flex: 0 0 56px; position: relative; overflow: hidden; }
+.pc-var .bar span { position: absolute; inset: 0 auto 0 0; background: var(--ink-2); border-radius: 2px; }
+.pc output { font-size: 12.5px; min-width: 6.2ch; text-align: right; }
+.pc input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+.scale { display: flex; justify-content: space-between; color: var(--ink-2); font-size: 11px; margin-top: -6px; }
+
+.btn { border: 1px solid var(--line); background: var(--panel); padding: 5px 10px; border-radius: 7px; cursor: pointer; font-size: 12.5px; }
+.btn:hover { border-color: var(--ink-2); }
+.btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.pad-wrap { display: grid; gap: 6px; justify-items: center; }
+#pad { width: 100%; max-width: 250px; aspect-ratio: 1; touch-action: none; cursor: crosshair; display: block; }
+#pad .grid { stroke: var(--line); stroke-width: 1; }
+#pad .axis { stroke: var(--ink-2); stroke-width: 1; opacity: 0.5; }
+#pad .ring { fill: none; stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.6; }
+#pad text { fill: var(--ink-2); font-family: var(--font-body); }
+#pad .dot { fill: var(--train); stroke: var(--panel); stroke-width: 2; cursor: pointer; }
+#pad .dot:hover, #pad .dot.on { stroke: var(--ink); }
+#pad .cur { fill: none; stroke: var(--current); stroke-width: 2.5; }
+#pad .cur-c { fill: var(--current); }
+#pad .tip { fill: var(--ink); font-weight: 500; }
+.axis-pick { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; }
+.axis-pick select { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 2px 4px; font-size: 12px; }
+.pad-legend { display: flex; gap: 14px; color: var(--ink-2); font-size: 12px; }
+.pad-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -0.5px; }
+.pad-legend .lt { background: var(--train); }
+.pad-legend .lc { border: 2px solid var(--current); }
+
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+.seg button { border: 0; background: transparent; padding: 5px 4px; border-radius: 6px; cursor: pointer; font-size: 12.5px; color: var(--ink-2); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); font-weight: 500; box-shadow: 0 0 0 1px var(--line); }
+.legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; }
+.legend button { display: flex; align-items: center; gap: 7px; border: 1px solid transparent; background: transparent; padding: 3px 6px; border-radius: 6px; cursor: pointer; text-align: left; font-size: 12.5px; }
+.legend button:hover { border-color: var(--line); }
+.legend button[aria-pressed="true"] { border-color: var(--ink-2); background: var(--accent-soft); font-weight: 500; }
+.legend .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.legend.dimmed button[aria-pressed="false"] { opacity: 0.55; }
+.ramp { display: grid; gap: 4px; }
+.ramp .bar { height: 10px; border-radius: 3px; }
+.ramp .ticks { display: flex; justify-content: space-between; color: var(--ink-2); font-size: 11.5px; }
+.note { margin: 0; color: var(--ink-2); font-size: 12.5px; }
+
+@media (max-width: 560px) { .hud-tl { top: 50px; } }
+@media (max-width: 820px) {
+  body { height: auto; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .stage { height: 62svh; min-height: 300px; }
+  .panel { overflow: visible; }
+}
+</style>
+
+<header class="top">
+  <div>
+    <h1>Fish shape space</h1>
+    <p class="sub" id="sub">Loading the shape model…</p>
+  </div>
+  <div class="formula mono">v = v̄ + Σ<sub>k</sub> β<sub>k</sub> σ<sub>k</sub> pc<sub>k</sub>,  β ~ N(0, I)</div>
+</header>
+
+<main class="app">
+  <section class="stage" aria-label="3D view of the fish">
+    <canvas id="gl"></canvas>
+    <div class="hud hud-tl"><div id="hud-name">Mean fish</div><div id="hud-beta" class="mono"></div></div>
+    <div class="views" role="group" aria-label="Camera view">
+      <button type="button" id="view-side" data-view="side" aria-pressed="false">Side</button>
+      <button type="button" id="view-top" data-view="top" aria-pressed="false">Top</button>
+      <button type="button" id="view-front" data-view="front" aria-pressed="false">Front</button>
+      <button type="button" id="view-three" data-view="three" aria-pressed="true">¾</button>
+    </div>
+    <div class="hud hud-bl">
+      <span class="hint-mouse">Drag to rotate · Scroll to zoom · Shift-drag to pan · Double-click to refit</span>
+      <span class="hint-touch">Drag to rotate · Pinch to zoom · Double-tap to refit</span>
+    </div>
+    <div class="status" id="status">Loading the shape model…</div>
+  </section>
+
+  <aside class="panel" aria-label="Controls">
+    <section class="group" aria-labelledby="h-shape">
+      <div class="group-head">
+        <h2 id="h-shape">Shape coefficients <span class="sym">β</span></h2>
+        <button type="button" class="btn" id="sweep" aria-pressed="false">Sweep PC1</button>
+      </div>
+      <div class="pcs" id="sliders"></div>
+      <div class="scale mono" aria-hidden="true"><span>−3σ</span><span>0</span><span>+3σ</span></div>
+      <div class="chips" id="presets" role="group" aria-label="Load a fish"></div>
+    </section>
+
+    <section class="group" aria-labelledby="h-colour">
+      <div class="group-head"><h2 id="h-colour">Vertex colours</h2></div>
+      <div class="seg" role="group" aria-label="Colouring">
+        <button type="button" id="mode-regions" data-mode="regions" aria-pressed="true">Regions</button>
+        <button type="button" id="mode-bands" data-mode="bands" aria-pressed="false">Bands</button>
+        <button type="button" id="mode-disp" data-mode="disp" aria-pressed="false">Displacement</button>
+      </div>
+      <div class="ramp" id="ramp" hidden>
+        <div class="bar" id="ramp-bar"></div>
+        <div class="ticks mono"><span>0</span><span id="ramp-mid"></span><span id="ramp-max"></span></div>
+        <p class="note">Distance of each vertex from where it sits on the mean fish, in % of body length.</p>
+      </div>
+      <div class="legend" id="legend" role="group" aria-label="Body regions: click one to show only it"></div>
+      <p class="note" id="colour-note">Every vertex keeps its template region's colour in every shape. Click a region to follow only that part.</p>
+    </section>
+
+    <section class="group" aria-labelledby="h-pad" id="pad-group">
+      <div class="group-head">
+        <h2 id="h-pad"><span class="sym">β</span> plane</h2>
+        <span class="axis-pick"><select id="pad-x" aria-label="Horizontal axis"></select>vs<select id="pad-y" aria-label="Vertical axis"></select></span>
+      </div>
+      <div class="pad-wrap">
+        <svg id="pad" role="img" aria-label="Current fish and training fish in the plane of two shape coefficients. Click or drag to set them."></svg>
+        <div class="pad-legend"><span><i class="lt"></i>training fish</span><span><i class="lc"></i>current fish</span></div>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<!--MODEL-DATA-->
+<script>
+(() => {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const RAMP = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+  const DIM = [0.60, 0.63, 0.64];        // regions outside the isolated one
+  const BANDS = 24;                      // axial slices in "Bands" mode
+  const BETA_MAX = 3;
+  const SWEEP_MS = 3200;                 // one -2σ .. +2σ .. -2σ cycle
+  const VIEWS = { side: [-Math.PI / 2, 0], top: [-Math.PI / 2, 1.55], front: [Math.PI, 0], three: [-2.2, 0.38] };
+
+  const statusEl = $("#status");
+  const setStatus = (msg, err) => { statusEl.textContent = msg || ""; statusEl.hidden = !msg; statusEl.classList.toggle("err", !!err); };
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const sgn = (b) => (b < 0 ? "−" : "+") + Math.abs(b).toFixed(2);
+  const hexRgb = (h) => { h = h.trim().replace("#", ""); if (h.length === 3) h = [...h].map((c) => c + c).join(""); const n = parseInt(h, 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
+  const RAMP_RGB = RAMP.map(hexRgb);
+  const pretty = (n) => n.replace(/_/g, " ");
+
+  // ---------------------------------------------------------------- data
+  function bytes(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  async function loadModel() {
+    const inline = document.getElementById("fish-model");
+    if (inline) return JSON.parse(inline.textContent);
+    const r = await fetch("fish_pca.json");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }
+
+  // ---------------------------------------------------------------- small linear algebra
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  function perspective(fovy, aspect, near, far) {
+    const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  }
+  function lookAt(e, x, y, z) {
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]);
+  }
+
+  // ---------------------------------------------------------------- shaders
+  const VS = `#version 300 es
+  layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aCol;
+  uniform mat4 uView, uProj;
+  out vec3 vN, vCol, vP;
+  void main() { vec4 p = uView * vec4(aPos, 1.0); vP = p.xyz; vN = mat3(uView) * aNrm; vCol = aCol; gl_Position = uProj * p; }`;
+  const FS = `#version 300 es
+  precision highp float;
+  in vec3 vN, vCol, vP; out vec4 o;
+  uniform float uAmb;
+  void main() {
+    vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;          // thin fins: light both sides
+    vec3 v = normalize(-vP), l = normalize(vec3(0.45, 0.85, 0.5)), h = normalize(l + v);   // key: upper left
+    float key = max(dot(n, l), 0.0);
+    float fill = 0.2 * max(dot(n, normalize(vec3(-0.5, -0.6, 0.6))), 0.0);
+    float spec = 0.16 * pow(max(dot(n, h), 0.0), 40.0);
+    vec3 c = vCol * (uAmb + (1.0 - uAmb) * key + fill) + spec;
+    o = vec4(min(c, vec3(1.0)), 1.0);
+  }`;
+
+  async function main() {
+    let d;
+    try { d = await loadModel(); }
+    catch (e) { setStatus("The shape model did not load (fish_pca.json). Run  python Fishsrc\\visualize_pca.py  to write it next to this page.", true); return; }
+
+    const V = d.V, K = d.K, N3 = V * 3;
+    const mean = new Float32Array(bytes(d.mean).buffer);
+    const dirs = new Float32Array(bytes(d.shapedirs).buffer);
+    const faces = new Uint32Array(bytes(d.faces).buffer);
+    const labels = bytes(d.labels);
+    const regionRGB = d.region_colors.map(hexRgb);
+    const L = d.mean_body_length;
+    const nTrain = d.train_names.length;
+
+    $("#sub").textContent = `${K} principal components from ${nTrain} fish · ${V.toLocaleString("en")} vertices · `
+      + `sizes normalised to one body length`;
+
+    // axial band index of every vertex, from the template (mean) x coordinate
+    let xmin = Infinity, xmax = -Infinity;
+    for (let i = 0; i < V; i++) { xmin = Math.min(xmin, mean[3 * i]); xmax = Math.max(xmax, mean[3 * i]); }
+    const band = new Uint8Array(V);
+    for (let i = 0; i < V; i++) band[i] = Math.min(BANDS - 1, Math.floor((mean[3 * i] - xmin) / (xmax - xmin) * BANDS)) % 2;
+
+    // bounding box of the mean: camera target and fitting
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < V; i++) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], mean[3 * i + c]); hi[c] = Math.max(hi[c], mean[3 * i + c]); }
+    const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+
+    const state = { beta: new Float64Array(K), preset: "mean", mode: "regions", focus: -1, lastPC: 0, playing: false };
+    const pos = new Float32Array(N3), nrm = new Float32Array(N3), col = new Float32Array(N3);
+
+    // ---------------------------------------------------------------- model evaluation
+    function computeShape() {
+      pos.set(mean);
+      for (let k = 0; k < K; k++) {
+        const b = state.beta[k]; if (!b) continue;
+        const o = k * N3;
+        for (let i = 0; i < N3; i++) pos[i] += b * dirs[o + i];
+      }
+      nrm.fill(0);
+      for (let t = 0; t < faces.length; t += 3) {   // area-weighted vertex normals
+        const a = 3 * faces[t], b = 3 * faces[t + 1], c = 3 * faces[t + 2];
+        const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+        const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        nrm[a] += nx; nrm[a + 1] += ny; nrm[a + 2] += nz;
+        nrm[b] += nx; nrm[b + 1] += ny; nrm[b + 2] += nz;
+        nrm[c] += nx; nrm[c + 1] += ny; nrm[c + 2] += nz;
+      }
+      for (let i = 0; i < N3; i += 3) { const l = Math.hypot(nrm[i], nrm[i + 1], nrm[i + 2]) || 1; nrm[i] /= l; nrm[i + 1] /= l; nrm[i + 2] /= l; }
+    }
+    function computeColours() {
+      const vmax = d.disp_vmax;
+      for (let i = 0; i < V; i++) {
+        const o = 3 * i, r = labels[i];
+        if (state.focus >= 0 && r !== state.focus) { col[o] = DIM[0]; col[o + 1] = DIM[1]; col[o + 2] = DIM[2]; continue; }
+        if (state.mode === "disp") {
+          const dd = Math.hypot(pos[o] - mean[o], pos[o + 1] - mean[o + 1], pos[o + 2] - mean[o + 2]) / L * 100;
+          let t = clamp(dd / vmax, 0, 1) * (RAMP_RGB.length - 1);
+          const k = Math.min(RAMP_RGB.length - 2, Math.floor(t)); t -= k;
+          const A = RAMP_RGB[k], B = RAMP_RGB[k + 1];
+          col[o] = A[0] + (B[0] - A[0]) * t; col[o + 1] = A[1] + (B[1] - A[1]) * t; col[o + 2] = A[2] + (B[2] - A[2]) * t;
+        } else {
+          const c = regionRGB[r], s = state.mode === "bands" && band[i] ? 0.74 : 1;
+          col[o] = c[0] * s; col[o + 1] = c[1] * s; col[o + 2] = c[2] * s;
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------- WebGL
+    const canvas = $("#gl");
+    const gl = canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
+    if (!gl) { setStatus("This viewer needs WebGL 2, which is turned off or missing in this browser.", true); }
+    let prog, bPos, bNrm, bCol, uView, uProj, uAmb;
+    if (gl) {
+      const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+      prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      uView = gl.getUniformLocation(prog, "uView"); uProj = gl.getUniformLocation(prog, "uProj"); uAmb = gl.getUniformLocation(prog, "uAmb");
+      gl.bindVertexArray(gl.createVertexArray());
+      const mk = (loc, data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0); return b; };
+      bPos = mk(0, pos); bNrm = mk(1, nrm); bCol = mk(2, col);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW);
+      gl.enable(gl.DEPTH_TEST);
+    }
+    const upload = (b, a) => { if (!gl) return; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, a); };
+
+    let stageRGB = [0.9, 0.93, 0.93];
+    const readTheme = () => { stageRGB = hexRgb(getComputedStyle(document.documentElement).getPropertyValue("--stage") || "#e6eced"); requestRender(); };
+
+    // ---------------------------------------------------------------- camera
+    const cam = { az: VIEWS.three[0], el: VIEWS.three[1], dist: 1, target: center.slice(), fov: 26 * Math.PI / 180, fitted: false };
+    function basis() {
+      const ce = Math.cos(cam.el), dir = [ce * Math.cos(cam.az), ce * Math.sin(cam.az), Math.sin(cam.el)];
+      const z = dir, x = unit(cross([0, 0, 1], z)), y = cross(z, x);   // camera right, up, back
+      return { dir, x, y, z };
+    }
+    function fit() {
+      const { x, y, z } = basis();
+      let hw = 0, hh = 0, dz = 0;
+      for (let i = 0; i < N3; i += 3) {
+        const p = [mean[i] - center[0], mean[i + 1] - center[1], mean[i + 2] - center[2]];
+        hw = Math.max(hw, Math.abs(dot(p, x))); hh = Math.max(hh, Math.abs(dot(p, y))); dz = Math.max(dz, Math.abs(dot(p, z)));
+      }
+      const t = Math.tan(cam.fov / 2), aspect = Math.max(0.2, canvas.clientWidth / Math.max(1, canvas.clientHeight));
+      cam.target = center.slice();
+      cam.dist = Math.max(hw / (t * aspect), hh / t) * 1.35 + dz;
+      cam.fitted = true;
+    }
+    function setView(name) {
+      [cam.az, cam.el] = VIEWS[name];
+      fit();
+      document.querySelectorAll(".views button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === name)));
+      requestRender();
+    }
+    const clearViewPressed = () => document.querySelectorAll(".views button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+
+    // ---------------------------------------------------------------- render
+    let pending = false;
+    function requestRender() { if (!pending) { pending = true; requestAnimationFrame(render); } }
+    function render() {
+      pending = false;
+      if (!gl || !canvas.clientWidth || !canvas.clientHeight) return;   // not laid out yet
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      if (!cam.fitted) fit();
+      const { dir, x, y, z } = basis();
+      const eye = [cam.target[0] + cam.dist * dir[0], cam.target[1] + cam.dist * dir[1], cam.target[2] + cam.dist * dir[2]];
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(stageRGB[0], stageRGB[1], stageRGB[2], 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(prog);
+      gl.uniformMatrix4fv(uView, false, lookAt(eye, x, y, z));
+      gl.uniformMatrix4fv(uProj, false, perspective(cam.fov, w / h, cam.dist * 0.05, cam.dist * 10));
+      gl.uniform1f(uAmb, state.mode === "disp" ? 0.6 : 0.3);
+      gl.drawElements(gl.TRIANGLES, faces.length, gl.UNSIGNED_INT, 0);
+    }
+    new ResizeObserver(requestRender).observe(canvas);
+
+    // ---------------------------------------------------------------- pointer controls
+    const ptrs = new Map();
+    function rotate(dx, dy) { cam.az -= dx * 0.008; cam.el = clamp(cam.el + dy * 0.008, -1.55, 1.55); clearViewPressed(); }
+    function pan(dx, dy) {
+      const { x, y } = basis(), s = 2 * cam.dist * Math.tan(cam.fov / 2) / Math.max(1, canvas.clientHeight);
+      for (let c = 0; c < 3; c++) cam.target[c] += (-x[c] * dx + y[c] * dy) * s;
+    }
+    const zoom = (f) => { cam.dist = clamp(cam.dist * f, 0.05, 20); };
+    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = ptrs.get(e.pointerId); if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (ptrs.size === 1) {
+        if (e.shiftKey || (e.buttons & 6)) pan(dx, dy); else rotate(dx, dy);
+      } else if (ptrs.size === 2) {
+        const other = [...ptrs.entries()].find(([id]) => id !== e.pointerId)[1];
+        const before = Math.hypot(p.x - other.x, p.y - other.y), after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+        if (before > 0 && after > 0) zoom(before / after);
+        pan(dx / 2, dy / 2);
+      }
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      requestRender();
+    });
+    const up = (e) => ptrs.delete(e.pointerId);
+    canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); requestRender(); }, { passive: false });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("dblclick", () => { fit(); requestRender(); });
+    document.querySelectorAll(".views button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+
+    // ---------------------------------------------------------------- controls: sliders
+    const evrMax = Math.max(...d.explained);
+    const sliders = [], outs = [];
+    const box = $("#sliders");
+    for (let k = 0; k < K; k++) {
+      const row = document.createElement("div");
+      row.className = "pc";
+      row.innerHTML = `<div class="pc-head"><label for="beta-${k}">PC${k + 1}</label>`
+        + `<span class="pc-var" title="share of the shape variance explained by PC${k + 1}"><span class="bar"><span style="width:${(100 * d.explained[k] / evrMax).toFixed(1)}%"></span></span>${(100 * d.explained[k]).toFixed(1)} %</span>`
+        + `<output class="mono" for="beta-${k}" id="out-${k}">+0.00σ</output></div>`
+        + `<input type="range" id="beta-${k}" min="${-BETA_MAX}" max="${BETA_MAX}" step="0.01" value="0" aria-describedby="out-${k}">`;
+      box.appendChild(row);
+      const inp = row.querySelector("input");
+      inp.addEventListener("input", () => { stopSweep(); state.beta[k] = +inp.value; state.preset = "custom"; state.lastPC = k; update(); });
+      inp.addEventListener("dblclick", () => { stopSweep(); state.beta[k] = 0; state.preset = "custom"; state.lastPC = k; update(); });
+      sliders.push(inp); outs.push(row.querySelector("output"));
+    }
+
+    // ---------------------------------------------------------------- controls: presets
+    const presetBox = $("#presets"), presetBtns = {};
+    function addPreset(id, label, fn) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn"; b.id = "preset-" + id; b.textContent = label; b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", () => { stopSweep(); fn(); state.preset = id; update(); });
+      presetBox.appendChild(b); presetBtns[id] = b;
+    }
+    addPreset("mean", "Mean", () => state.beta.fill(0));
+    d.train_names.forEach((n, i) => addPreset("train-" + i, n, () => d.train_betas[i].forEach((b, k) => { state.beta[k] = b; })));
+    addPreset("random", "Random fish", () => {
+      for (let k = 0; k < K; k++) {   // beta_k ~ N(0, 1), Box-Muller
+        const u = 1 - Math.random(), v = Math.random();
+        state.beta[k] = clamp(Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v), -BETA_MAX, BETA_MAX);
+      }
+    });
+
+    // ---------------------------------------------------------------- controls: sweep
+    const sweepBtn = $("#sweep");
+    let sweepPhase = 0, sweepT0 = 0;
+    function sweepFrame(now) {
+      if (!state.playing) return;
+      state.beta[state.lastPC] = 2 * Math.sin(sweepPhase + 2 * Math.PI * (now - sweepT0) / SWEEP_MS);
+      update();
+      requestAnimationFrame(sweepFrame);
+    }
+    function stopSweep() { if (state.playing) { state.playing = false; updateSweepBtn(); } }
+    function updateSweepBtn() { sweepBtn.textContent = state.playing ? "Stop sweep" : `Sweep PC${state.lastPC + 1}`; sweepBtn.setAttribute("aria-pressed", String(state.playing)); }
+    sweepBtn.addEventListener("click", () => {
+      if (state.playing) { stopSweep(); return; }
+      state.playing = true; state.preset = "custom";
+      sweepPhase = Math.asin(clamp(state.beta[state.lastPC] / 2, -1, 1)); sweepT0 = performance.now();
+      updateSweepBtn(); requestAnimationFrame(sweepFrame);
+    });
+
+    // ---------------------------------------------------------------- controls: beta plane
+    const NS = "http://www.w3.org/2000/svg", pad = $("#pad"), R = 3.3;
+    const padX = $("#pad-x"), padY = $("#pad-y");
+    let px = 0, py = Math.min(1, K - 1), curG, dots = [], tip;
+    if (K < 2) $("#pad-group").hidden = true;
+    for (let k = 0; k < K; k++) { padX.add(new Option(`PC${k + 1}`, k)); padY.add(new Option(`PC${k + 1}`, k)); }
+    padX.value = px; padY.value = py;
+    const svg = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const a in attrs) e.setAttribute(a, attrs[a]); (parent || pad).appendChild(e); return e; };
+    function drawPad() {
+      pad.replaceChildren();
+      pad.setAttribute("viewBox", `${-R} ${-R} ${2 * R} ${2 * R}`);
+      for (let g = -3; g <= 3; g++) {
+        const cls = g === 0 ? "axis" : "grid";
+        svg("line", { x1: g, y1: -3, x2: g, y2: 3, class: cls, "vector-effect": "non-scaling-stroke" });
+        svg("line", { x1: -3, y1: g, x2: 3, y2: g, class: cls, "vector-effect": "non-scaling-stroke" });
+      }
+      for (const r of [1, 2]) {
+        svg("circle", { cx: 0, cy: 0, r, class: "ring", "vector-effect": "non-scaling-stroke" });
+        svg("text", { x: r * 0.72 + 0.06, y: -r * 0.72 - 0.06, "font-size": 0.24 }).textContent = `${r}σ`;
+      }
+      svg("text", { x: 3.2, y: 0.32, "font-size": 0.25, "text-anchor": "end" }).textContent = `β${px + 1}`;
+      svg("text", { x: 0.1, y: -3.0, "font-size": 0.25 }).textContent = `β${py + 1}`;
+      dots = d.train_names.map((n, i) => {
+        const b = d.train_betas[i];
+        const c = svg("circle", { cx: b[px], cy: -b[py], r: 0.12, class: "dot", tabindex: 0, role: "button", "aria-label": `Load ${n}`, "vector-effect": "non-scaling-stroke" });
+        svg("title", {}, c).textContent = `${n}  (β${px + 1} ${sgn(b[px])}, β${py + 1} ${sgn(b[py])})`;
+        const load = () => presetBtns["train-" + i].click();
+        c.addEventListener("pointerdown", (e) => { e.stopPropagation(); load(); });
+        c.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); load(); } });
+        c.addEventListener("pointerenter", () => showTip(i));
+        c.addEventListener("pointerleave", () => showTip(-1));
+        c.addEventListener("focus", () => showTip(i)); c.addEventListener("blur", () => showTip(-1));
+        return c;
+      });
+      curG = svg("g", { "pointer-events": "none" });
+      svg("circle", { r: 0.17, class: "cur", "vector-effect": "non-scaling-stroke" }, curG);
+      svg("circle", { r: 0.045, class: "cur-c" }, curG);
+      tip = svg("text", { class: "tip", "font-size": 0.26, "pointer-events": "none" });
+      updatePad();
+    }
+    function showTip(i) {
+      if (i < 0) { tip.textContent = ""; return; }
+      const b = d.train_betas[i], right = b[px] < 1.2;
+      tip.setAttribute("x", b[px] + (right ? 0.2 : -0.2)); tip.setAttribute("y", -b[py] - 0.18);
+      tip.setAttribute("text-anchor", right ? "start" : "end");
+      tip.textContent = d.train_names[i];
+    }
+    function updatePad() {
+      if (!curG) return;
+      curG.setAttribute("transform", `translate(${clamp(state.beta[px], -BETA_MAX, BETA_MAX)} ${-clamp(state.beta[py], -BETA_MAX, BETA_MAX)})`);
+      dots.forEach((c, i) => c.classList.toggle("on", state.preset === "train-" + i));
+    }
+    let padDrag = false;
+    function setFromPad(e) {
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(pad.getScreenCTM().inverse());
+      state.beta[px] = +clamp(p.x, -BETA_MAX, BETA_MAX).toFixed(2); state.beta[py] = +clamp(-p.y, -BETA_MAX, BETA_MAX).toFixed(2);
+      state.preset = "custom"; update();
+    }
+    pad.addEventListener("pointerdown", (e) => { stopSweep(); padDrag = true; pad.setPointerCapture(e.pointerId); setFromPad(e); });
+    pad.addEventListener("pointermove", (e) => { if (padDrag) setFromPad(e); });
+    pad.addEventListener("pointerup", () => { padDrag = false; });
+    pad.addEventListener("pointercancel", () => { padDrag = false; });
+    function pickAxes(changed) {
+      let nx = +padX.value, ny = +padY.value;
+      if (nx === ny) { if (changed === "x") ny = px; else nx = py; }   // keep two different PCs
+      px = nx; py = ny; padX.value = px; padY.value = py; drawPad();
+    }
+    padX.addEventListener("change", () => pickAxes("x"));
+    padY.addEventListener("change", () => pickAxes("y"));
+
+    // ---------------------------------------------------------------- controls: colouring
+    const legend = $("#legend");
+    d.region_names.forEach((n, r) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.id = "region-" + r; b.setAttribute("aria-pressed", "false");
+      b.innerHTML = `<span class="sw" style="background:${d.region_colors[r]}"></span>${pretty(n)}`;
+      b.title = `Show only the ${pretty(n)}`;
+      b.addEventListener("click", () => { state.focus = state.focus === r ? -1 : r; updateColours(); });
+      legend.appendChild(b);
+    });
+    document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { state.mode = b.dataset.mode; updateColours(); }));
+    $("#ramp-bar").style.background = `linear-gradient(90deg, ${RAMP.join(", ")})`;
+    $("#ramp-mid").textContent = (d.disp_vmax / 2).toFixed(1) + " %";
+    $("#ramp-max").textContent = "≥ " + d.disp_vmax.toFixed(1) + " %";
+    function updateColours() {
+      document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === state.mode)));
+      legend.querySelectorAll("button").forEach((b, r) => b.setAttribute("aria-pressed", String(state.focus === r)));
+      legend.classList.toggle("dimmed", state.focus >= 0);
+      $("#ramp").hidden = state.mode !== "disp";
+      $("#colour-note").textContent = state.focus >= 0
+        ? `Showing only the ${pretty(d.region_names[state.focus])}. Click it again to show all regions.`
+        : state.mode === "bands"
+          ? `Region colours with ${BANDS} alternating slices along the template's body axis: a wider slice means that part of the body got longer.`
+          : state.mode === "disp" ? "Click a region to show the displacement of that part only."
+          : "Every vertex keeps its template region's colour in every shape. Click a region to follow only that part.";
+      computeColours(); upload(bCol, col); requestRender();
+    }
+
+    // ---------------------------------------------------------------- update
+    function update() {
+      computeShape(); upload(bPos, pos); upload(bNrm, nrm);
+      if (state.mode === "disp") { computeColours(); upload(bCol, col); }
+      for (let k = 0; k < K; k++) {
+        if (+sliders[k].value !== state.beta[k]) sliders[k].value = state.beta[k];
+        outs[k].textContent = sgn(state.beta[k]) + "σ";
+      }
+      Object.entries(presetBtns).forEach(([id, b]) => b.setAttribute("aria-pressed", String(id === state.preset)));
+      const p = state.preset;
+      $("#hud-name").textContent = p === "mean" ? "Mean fish" : p === "random" ? "Random fish"
+        : p.startsWith("train-") ? d.train_names[+p.slice(6)] : "Custom fish";
+      $("#hud-beta").textContent = "β = (" + Array.from(state.beta, sgn).join(", ") + ")";
+      updatePad(); updateSweepBtn();
+      requestRender();
+    }
+
+    drawPad();
+    updateColours();
+    update();
+    readTheme();
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readTheme);
+    new MutationObserver(readTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    if (gl) setStatus("");
+  }
+
+  main().catch((e) => { setStatus("The viewer stopped with an error: " + e.message, true); console.error(e); });
+})();
+</script>
